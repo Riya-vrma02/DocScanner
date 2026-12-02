@@ -13,7 +13,7 @@ import { filesDir, formatSize, stamp } from '../lib/files';
  * Pages are copied as they are (not re-rendered), so text stays sharp and selectable.
  * The result is saved in Files and can be opened, shared or saved to Downloads.
  */
-export default function MergeScreen() {
+export default function MergeScreen({ navigation }: any) {
   const [items, setItems] = useState<MergeInput[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [name, setName] = useState(`Merged_${stamp()}`);
@@ -172,7 +172,15 @@ export default function MergeScreen() {
             <Text style={styles.sheetSub}>
               {done?.fileName} · {done?.pages} pages · {done ? formatSize(done.size) : ''}{'\n'}Also saved in Files.
             </Text>
-            <TouchableOpacity style={styles.sheetOption} onPress={() => done && DocScannerNative.openFile(done.path, 'application/pdf').catch((e: any) => Alert.alert('Can\'t open', e?.message ?? String(e)))}>
+            <TouchableOpacity
+              style={styles.sheetOption}
+              onPress={() => {
+                const d = done;
+                if (!d) return;
+                startOver();
+                navigation.navigate('PdfViewer', { path: d.path, name: d.fileName });
+              }}
+            >
               <Text style={styles.sheetText}>Open</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.sheetOption} onPress={() => done && Share.open({ url: `file://${done.path}`, type: 'application/pdf' }).catch(() => {})}>

@@ -60,6 +60,7 @@ export default function HomeScreen({ navigation }: any) {
     { icon: 'scan', label: 'Scan file', onPress: () => navigation.navigate('Scan') },
     { icon: 'import', label: 'Import files', onPress: onImportFiles },
     { icon: 'merge', label: 'Merge files', onPress: () => navigation.navigate('Merge') },
+    { icon: 'split', label: 'Split file', onPress: () => navigation.navigate('Split') },
     { icon: 'folder', label: 'Files', onPress: () => navigation.navigate('Files') },
   ];
   const empty = pages.length === 0;
@@ -150,17 +151,17 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#3A3C40' },
   hint: { color: '#BDC1C6', fontSize: 13, textAlign: 'center', paddingTop: 2 },
 
-  // ---- the four options: a compact row above the pages, big 2x2 tiles when there are no pages
+  // ---- the options: a compact row above the pages, big tiles when there are no pages
   options: { flexDirection: 'row', paddingHorizontal: 8, paddingTop: 12, paddingBottom: 8, backgroundColor: '#1F2125' },
   optionsBig: { alignSelf: 'stretch', flexWrap: 'wrap', backgroundColor: 'transparent', paddingHorizontal: 0, justifyContent: 'center', gap: 14 },
   option: { flex: 1, alignItems: 'center', paddingVertical: 4 },
   optionBig: {
-    flex: 0, width: '44%', aspectRatio: 1.05, justifyContent: 'center', borderRadius: 16,
+    flex: 0, width: '44%', aspectRatio: 1.25, justifyContent: 'center', borderRadius: 16,
     backgroundColor: '#1F2125', borderWidth: 1, borderColor: '#5F6368',
   },
   optionIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: BLUE, alignItems: 'center', justifyContent: 'center' },
   optionIconBig: { width: 66, height: 66, borderRadius: 33 },
-  optionText: { color: '#FFFFFF', fontSize: 13, fontWeight: '600', marginTop: 6 },
+  optionText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600', marginTop: 6 },
   optionTextBig: { fontSize: 16, marginTop: 12 },
 
   card: {

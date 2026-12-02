@@ -4,7 +4,7 @@ import Svg, { Path, Rect, Circle, Polyline, Line } from 'react-native-svg';
 export type ToolIconName =
   | 'retake' | 'crop' | 'rotate' | 'edit' | 'delete'
   | 'chevronLeft' | 'chevronRight' | 'addPage'
-  | 'scan' | 'import' | 'merge' | 'folder' | 'share' | 'download' | 'up' | 'down' | 'close' | 'more' | 'pdf' | 'file';
+  | 'scan' | 'import' | 'merge' | 'folder' | 'share' | 'download' | 'up' | 'down' | 'close' | 'more' | 'pdf' | 'file' | 'search' | 'back' | 'split';
 
 interface Props {
   name: ToolIconName;
@@ -114,6 +114,27 @@ export default function ToolIcon({ name, size = 26, color = '#FFFFFF' }: Props) 
         <>
           <Line x1="6.5" y1="6.5" x2="17.5" y2="17.5" {...common} strokeWidth={2.2} />
           <Line x1="17.5" y1="6.5" x2="6.5" y2="17.5" {...common} strokeWidth={2.2} />
+        </>
+      )}
+      {name === 'split' && (
+        <>
+          <Rect x="3" y="3" width="18" height="7" rx="1.2" {...common} />
+          <Rect x="3" y="14" width="8" height="7" rx="1.2" {...common} />
+          <Rect x="13" y="14" width="8" height="7" rx="1.2" {...common} />
+          <Line x1="12" y1="10" x2="12" y2="12" {...common} />
+          <Polyline points="7,14 7,12 17,12 17,14" {...common} />
+        </>
+      )}
+      {name === 'search' && (
+        <>
+          <Circle cx="10.5" cy="10.5" r="6" {...common} />
+          <Line x1="15" y1="15" x2="20.5" y2="20.5" {...common} strokeWidth={2.2} />
+        </>
+      )}
+      {name === 'back' && (
+        <>
+          <Line x1="20" y1="12" x2="4.5" y2="12" {...common} />
+          <Polyline points="10.5,6 4.5,12 10.5,18" {...common} />
         </>
       )}
       {name === 'more' && (

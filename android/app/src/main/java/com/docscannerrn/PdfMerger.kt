@@ -20,6 +20,9 @@ import java.util.zip.Inflater
  */
 class PdfMerger {
 
+    /** Opens a PDF for reading (used by [PdfTextExtractor]). */
+    internal fun open(name: String, bytes: ByteArray): Doc = Doc(name, bytes)
+
     class ProtectedPdfException(val fileName: String) : Exception("$fileName is password-protected")
     class BadPdfException(val fileName: String, msg: String) : Exception("$fileName: $msg")
 
@@ -37,11 +40,11 @@ class PdfMerger {
     class PRef(val num: Int, val gen: Int)
     class PStream(val dict: PDict, val data: ByteArray)
 
-    private val NULL = PRaw("null".toByteArray())
+    internal val NULL = PRaw("null".toByteArray())
 
     // ======================================================================= lexer / parser
 
-    private class Parser(val b: ByteArray, var p: Int, val lengthOf: (Any?) -> Int?) {
+    internal class Parser(val b: ByteArray, var p: Int, val lengthOf: (Any?) -> Int?) {
         fun isWs(c: Int) = c == 0 || c == 9 || c == 10 || c == 12 || c == 13 || c == 32
         fun isDelim(c: Int) = c == '('.code || c == ')'.code || c == '<'.code || c == '>'.code ||
             c == '['.code || c == ']'.code || c == '{'.code || c == '}'.code || c == '/'.code || c == '%'.code
@@ -203,9 +206,9 @@ class PdfMerger {
 
     // ======================================================================= document loader
 
-    private class Entry(val type: Int, val a: Int, val bIdx: Int)   // type 1: offset a; type 2: in objstm a at index bIdx
+    internal class Entry(val type: Int, val a: Int, val bIdx: Int)   // type 1: offset a; type 2: in objstm a at index bIdx
 
-    private inner class Doc(val name: String, val b: ByteArray) {
+    internal inner class Doc(val name: String, val b: ByteArray) {
         val xref = HashMap<Int, Entry>()
         var trailer: PDict? = null
         val cache = HashMap<Int, Any>()
@@ -404,6 +407,9 @@ class PdfMerger {
             for ((i, name) in filters.withIndex()) {
                 data = when (name) {
                     "FlateDecode", "Fl" -> inflate(data)
+                    "ASCIIHexDecode", "AHx" -> asciiHex(data)
+                    "ASCII85Decode", "A85" -> ascii85(data)
+                    "LZWDecode", "LZW" -> lzw(data, (parms.getOrNull(i)?.let { num(it["EarlyChange"]) } ?: 1L).toInt())
                     else -> throw BadPdfException(this.name, "unsupported filter $name")
                 }
                 val pr = parms.getOrNull(i)
@@ -452,6 +458,67 @@ class PdfMerger {
                     }.toByte()
                 }
                 out.write(row); prev = row
+            }
+            return out.toByteArray()
+        }
+
+        private fun asciiHex(d: ByteArray): ByteArray {
+            val out = ByteArrayOutputStream(d.size / 2)
+            var hi = -1
+            for (b in d) {
+                val c = b.toInt().toChar()
+                if (c == '>') break
+                val v = Character.digit(c, 16)
+                if (v < 0) continue
+                if (hi < 0) hi = v else { out.write(hi * 16 + v); hi = -1 }
+            }
+            if (hi >= 0) out.write(hi * 16)
+            return out.toByteArray()
+        }
+
+        private fun ascii85(d: ByteArray): ByteArray {
+            val out = ByteArrayOutputStream(d.size)
+            var acc = 0L; var n = 0
+            var i = 0
+            if (d.size >= 2 && d[0].toInt() == '<'.code && d[1].toInt() == '~'.code) i = 2
+            while (i < d.size) {
+                val c = d[i].toInt() and 0xFF; i++
+                if (c == '~'.code) break
+                if (c <= 32) continue
+                if (c == 'z'.code && n == 0) { repeat(4) { out.write(0) }; continue }
+                if (c < 33 || c > 117) continue
+                acc = acc * 85 + (c - 33); n++
+                if (n == 5) {
+                    for (k in 3 downTo 0) out.write(((acc shr (8 * k)) and 0xFF).toInt())
+                    acc = 0; n = 0
+                }
+            }
+            if (n > 1) {
+                repeat(5 - n) { acc = acc * 85 + 84 }
+                for (k in 3 downTo (5 - n)) out.write(((acc shr (8 * k)) and 0xFF).toInt())
+            }
+            return out.toByteArray()
+        }
+
+        private fun lzw(d: ByteArray, early: Int): ByteArray {
+            val out = ByteArrayOutputStream(d.size * 3)
+            val table = ArrayList<ByteArray>()
+            fun reset() { table.clear(); for (k in 0 until 256) table.add(byteArrayOf(k.toByte())); table.add(ByteArray(0)); table.add(ByteArray(0)) }
+            reset()
+            var bits = 9; var bitBuf = 0L; var bitCount = 0; var prev: ByteArray? = null
+            for (b in d) {
+                bitBuf = (bitBuf shl 8) or (b.toLong() and 0xFF); bitCount += 8
+                while (bitCount >= bits) {
+                    val code = ((bitBuf shr (bitCount - bits)) and ((1L shl bits) - 1)).toInt(); bitCount -= bits
+                    if (code == 256) { reset(); bits = 9; prev = null; continue }
+                    if (code == 257) return out.toByteArray()
+                    val entry = if (code < table.size) table[code] else if (prev != null) prev + prev[0] else return out.toByteArray()
+                    out.write(entry)
+                    if (prev != null) table.add(prev + entry[0])
+                    prev = entry
+                    val limit = (1 shl bits) - early
+                    if (table.size >= limit && bits < 12) bits++
+                }
             }
             return out.toByteArray()
         }
@@ -514,43 +581,81 @@ class PdfMerger {
      * [onProgress] gets (file index, file count).
      */
     fun merge(inputs: List<Pair<File, String>>, output: File, onProgress: ((Int, Int) -> Unit)? = null): Int {
+        return writePdf(inputs.mapIndexed { i, (file, name) ->
+            Source({ onProgress?.invoke(i, inputs.size); openDoc(file, name) }, null)
+        }, output)
+    }
+
+    /**
+     * Splits [input] into several PDFs, one per entry of [parts] (0-based page numbers, in the order
+     * wanted), written to the matching file of [outputs]. Pages are copied as they are.
+     * Returns the page count of each output.
+     */
+    fun split(input: File, name: String, parts: List<IntArray>, outputs: List<File>, onProgress: ((Int, Int) -> Unit)? = null): List<Int> {
+        require(parts.size == outputs.size)
+        val doc = openDoc(input, name)
+        val leaves = pageLeaves(doc, name)
+        return parts.mapIndexed { i, pages ->
+            onProgress?.invoke(i, parts.size)
+            writePdf(listOf(Source({ doc }, pages, leaves)), outputs[i])
+        }
+    }
+
+    /** Number of pages in a PDF (null if it can't be read). */
+    fun pageCount(input: File, name: String): Int = pageLeaves(openDoc(input, name), name).size
+
+    private class Source(val open: () -> Doc, val pages: IntArray?, val leaves: List<Pair<Int, PDict>>? = null)
+
+    private fun openDoc(file: File, name: String): Doc =
+        try { Doc(name, file.readBytes()) }
+        catch (e: ProtectedPdfException) { throw e }
+        catch (e: BadPdfException) { throw e }
+        catch (e: Exception) { throw BadPdfException(name, "can't be read (${e.message})") }
+
+    /** The document's pages, in order, with inherited attributes: (old object number or -1, page dict). */
+    private fun pageLeaves(doc: Doc, name: String): List<Pair<Int, PDict>> {
+        val root = doc.resolve(doc.trailer?.get("Root")) as? PDict ?: throw BadPdfException(name, "has no page catalog")
+        val leaves = ArrayList<Pair<Int, PDict>>()
+        val seen = HashSet<Int>()
+        fun walk(ref: Any?, inh: Map<String, Any>, depth: Int) {
+            if (depth > 64) return
+            val num = (ref as? PRef)?.num ?: -1
+            if (num >= 0 && !seen.add(num)) return
+            val node = doc.resolve(ref) as? PDict ?: return
+            val here = HashMap(inh)
+            for (k in INHERITED) node[k]?.let { here[k] = it }
+            val kidsArr = doc.resolve(node["Kids"]) as? PArr
+            val type = (node["Type"] as? PName)?.n
+            if (kidsArr != null && type != "Page") {
+                for (k in kidsArr.items) walk(k, here, depth + 1)
+            } else {
+                val page = PDict(LinkedHashMap(node.map))
+                for (k in INHERITED) if (page[k] == null) here[k]?.let { page.map[k] = it }
+                if (page["MediaBox"] == null) page.map["MediaBox"] = PArr(arrayListOf(PRaw("0".toByteArray()), PRaw("0".toByteArray()), PRaw("612".toByteArray()), PRaw("792".toByteArray())))
+                leaves.add(num to page)
+            }
+        }
+        walk(root["Pages"], emptyMap(), 0)
+        if (leaves.isEmpty()) throw BadPdfException(name, "has no pages")
+        return leaves
+    }
+
+    /** Writes the chosen pages of each source (all pages when `pages` is null), in order, into [output]. */
+    private fun writePdf(sources: List<Source>, output: File): Int {
         output.parentFile?.mkdirs()
         val out = Out(output)
         var nextNum = 3                       // 1 = catalog, 2 = page tree root
         val kids = ArrayList<Int>()
         try {
-            out.w("%PDF-1.7\n%âãÏÓ\n")
-            for ((fi, input) in inputs.withIndex()) {
-                onProgress?.invoke(fi, inputs.size)
-                val doc = try { Doc(input.second, input.first.readBytes()) }
-                          catch (e: ProtectedPdfException) { throw e }
-                          catch (e: BadPdfException) { throw e }
-                          catch (e: Exception) { throw BadPdfException(input.second, "can't be read (${e.message})") }
-
-                // ---- the document's pages, in order, with inherited attributes
-                val root = doc.resolve(doc.trailer?.get("Root")) as? PDict ?: throw BadPdfException(input.second, "has no page catalog")
-                val leaves = ArrayList<Pair<Int, PDict>>()   // (old object number or -1, page dict)
-                val seen = HashSet<Int>()
-                fun walk(ref: Any?, inh: Map<String, Any>, depth: Int) {
-                    if (depth > 64) return
-                    val num = (ref as? PRef)?.num ?: -1
-                    if (num >= 0 && !seen.add(num)) return
-                    val node = doc.resolve(ref) as? PDict ?: return
-                    val here = HashMap(inh)
-                    for (k in INHERITED) node[k]?.let { here[k] = it }
-                    val kidsArr = doc.resolve(node["Kids"]) as? PArr
-                    val type = (node["Type"] as? PName)?.n
-                    if (kidsArr != null && type != "Page") {
-                        for (k in kidsArr.items) walk(k, here, depth + 1)
-                    } else {
-                        val page = PDict(LinkedHashMap(node.map))
-                        for (k in INHERITED) if (page[k] == null) here[k]?.let { page.map[k] = it }
-                        if (page["MediaBox"] == null) page.map["MediaBox"] = PArr(arrayListOf(PRaw("0".toByteArray()), PRaw("0".toByteArray()), PRaw("612".toByteArray()), PRaw("792".toByteArray())))
-                        leaves.add(num to page)
-                    }
-                }
-                walk(root["Pages"], emptyMap(), 0)
-                if (leaves.isEmpty()) throw BadPdfException(input.second, "has no pages")
+            out.w("%PDF-1.7\n%\u00E2\u00E3\u00CF\u00D3\n")
+            for (src in sources) {
+                val doc = src.open()
+                val all = src.leaves ?: pageLeaves(doc, doc.name)
+                val chosen = src.pages?.filter { it in all.indices }?.map { all[it] } ?: all
+                // Pages of the file that are NOT copied: links to them become null instead of
+                // dragging those pages (and everything they use) into this file.
+                val chosenNums = chosen.map { it.first }.filter { it >= 0 }.toHashSet()
+                val leftOut = all.map { it.first }.filter { it >= 0 && it !in chosenNums }.toHashSet()
 
                 // ---- copy each page and everything it references, renumbered
                 val map = HashMap<Int, Int>()
@@ -563,6 +668,7 @@ class PdfMerger {
                 fun xf(o: Any): Any = when (o) {
                     is PRef -> when {
                         doc.xref[o.num] == null -> NULL
+                        o.num in leftOut -> NULL
                         isPageTreeNode(o.num) -> PRef(2, 0)      // never drag in the old page tree
                         else -> PRef(newNum(o.num), 0)
                     }
@@ -583,13 +689,11 @@ class PdfMerger {
                         writeObj(map[old]!!, xf(doc.getObj(old)))
                     }
                 }
-                for ((oldNum, page) in leaves) {
-                    val n = if (oldNum >= 0) map.getOrPut(oldNum) { nextNum++ } else nextNum++
-                    page.map["Parent"] = PRef(2, 0)
-                    page.map["Type"] = PName("Page")
-                    page.map.remove("B")
-                    page.map.remove("Kids")
-                    val copy = xf(PDict(LinkedHashMap(page.map.filterKeys { it != "Parent" }))) as PDict
+                for ((oldNum, page) in chosen) {
+                    // a page listed twice gets its own copy each time
+                    val n = if (oldNum >= 0 && oldNum !in map) map.getOrPut(oldNum) { nextNum++ } else if (oldNum >= 0 && map[oldNum] !in kids) map[oldNum]!! else nextNum++
+                    val copy = xf(PDict(LinkedHashMap(page.map.filterKeys { it != "Parent" && it != "B" && it != "Kids" }))) as PDict
+                    copy.map["Type"] = PName("Page")
                     copy.map["Parent"] = PRef(2, 0)
                     writeObj(n, copy)
                     kids.add(n)

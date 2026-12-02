@@ -14,7 +14,7 @@ type Row = SavedFile & { thumb?: string | null };
  * Files: everything the app has made (saved scans, merged PDFs, LaTeX), newest first.
  * Tap to open in a viewer app; ⋮ for share, save to Downloads, rename, delete.
  */
-export default function FilesScreen() {
+export default function FilesScreen({ navigation }: any) {
   const [files, setFiles] = useState<Row[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [menu, setMenu] = useState<Row | null>(null);
@@ -37,7 +37,13 @@ export default function FilesScreen() {
 
   useFocusEffect(useCallback(() => { load().catch(() => setLoaded(true)); }, [load]));
 
+  /** PDFs open in the app's own viewer (with search); other files in another app. */
   function open(f: Row) {
+    if (f.name.toLowerCase().endsWith('.pdf')) navigation.navigate('PdfViewer', { path: f.path, name: f.name });
+    else openElsewhere(f);
+  }
+
+  function openElsewhere(f: Row) {
     DocScannerNative.openFile(f.path, mimeFor(f.name)).catch((e: any) =>
       Alert.alert('Can\'t open', e?.message ?? String(e)));
   }
@@ -133,8 +139,10 @@ export default function FilesScreen() {
             <Text style={styles.sheetTitle} numberOfLines={2}>{menu?.name}</Text>
             {[
               { label: 'Open', run: open },
+              ...(menu?.name.toLowerCase().endsWith('.pdf') ? [{ label: 'Open in another app', run: openElsewhere }] : []),
               { label: 'Share', run: share },
               { label: 'Save to Downloads', run: saveToDownloads },
+              ...(menu?.name.toLowerCase().endsWith('.pdf') ? [{ label: 'Split', run: (f: Row) => navigation.navigate('Split', { path: f.path, name: f.name }) }] : []),
               { label: 'Rename', run: (f: Row) => { setNewName(f.name.replace(/\.[^.]+$/, '')); setRenaming(f); } },
             ].map((o) => (
               <TouchableOpacity key={o.label} style={styles.sheetOption} onPress={() => { const f = menu; setMenu(null); if (f) o.run(f); }}>

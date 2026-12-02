@@ -19,4 +19,12 @@ export interface ScanPage {
   filterType: FilterType;
   brightness: number; // -1..1
   contrast: number;   // -1..1
+  /** The original photo / imported page image, so the page can be re-cropped. */
+  rawPath?: string;
+  /** Crop corners in rawPath's pixels (tl, tr, br, bl). */
+  cropCorners?: { x: number; y: number }[];
+  sourceWidth?: number;
+  sourceHeight?: number;
+  /** Bumped on every change so the page image reloads even when its file name stays the same. */
+  version?: number;
 }

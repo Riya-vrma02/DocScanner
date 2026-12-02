@@ -20,6 +20,7 @@ class MainApplication : Application(), ReactApplication {
             PackageList(this).packages.apply {
               add(DocScannerPackage())
               add(DewarpPackage())
+              add(PdfToolsPackage())
             }
 
         override fun getJSMainModuleName(): String = "index"
